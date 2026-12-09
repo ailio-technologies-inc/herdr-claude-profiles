@@ -1,0 +1,167 @@
+#!/bin/sh
+# claude-profile: start Claude Code on one of several profiles (config folders),
+# with a default for each Herdr space. POSIX sh; needs nothing beyond a base system.
+#
+#   claude-profile list                  id, label, folder and extra args, tab-separated
+#   claude-profile run [ID] [-- ARGS]    start claude on ID, else on this space's default
+#   claude-profile current               the profile this terminal's space would use
+#   claude-profile space                 this terminal's space key (app:<id> or tui:<label>)
+#   claude-profile get KEY               the default saved for KEY (global, app:<id>, tui:<label>)
+#   claude-profile set KEY ID            save a default; ID "" clears it
+#   claude-profile defaults              every saved default, KEY<TAB>ID
+#   claude-profile hook                  shell code that makes plain `claude` follow the space
+#   claude-profile where                 the files it reads
+
+set -u
+
+CONF="${CLAUDE_PROFILES_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/claude-profiles}"
+PROFILES="$CONF/profiles"
+DEFAULTS="$CONF/defaults"
+ROOT="${CLAUDE_PROFILES_ROOT:-$HOME/.claude-profiles}"
+TAB=$(printf '\t')
+
+die() { printf 'claude-profile: %s\n' "$*" >&2; exit 1; }
+
+trim() { printf '%s' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'; }
+
+# shellcheck disable=SC2088 # matching a literal ~ on purpose
+expand() {
+  case "$1" in
+    '~') printf '%s' "$HOME" ;;
+    '~/'*) printf '%s/%s' "$HOME" "${1#'~/'}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# The profiles file has one profile a line: id | label | folder | extra args.
+# An empty folder means Claude's own default, ~/.claude. Without the file, the list is
+# ~/.claude plus every $ROOT/<name>/.claude.
+list() {
+  if [ -f "$PROFILES" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in ''|'#'*) continue ;; esac
+      id=$(trim "$(printf '%s' "$line" | cut -d'|' -f1)")
+      label=$(trim "$(printf '%s' "$line" | cut -d'|' -f2)")
+      dir=$(trim "$(printf '%s|' "$line" | cut -d'|' -f3)")
+      args=$(trim "$(printf '%s|' "$line" | cut -d'|' -f4-)")
+      args=${args%|}
+      [ -n "$id" ] || continue
+      [ -n "$label" ] || label=$id
+      [ -n "$dir" ] && dir=$(expand "$dir")
+      printf '%s\t%s\t%s\t%s\n' "$id" "$label" "$dir" "$args"
+    done < "$PROFILES"
+    return
+  fi
+  printf 'default\tclaude\t\t\n'
+  for d in "$ROOT"/*/.claude; do
+    [ -d "$d" ] || continue
+    name=${d%/.claude}; name=${name##*/}
+    printf '%s\tclaude - %s\t%s\t\n' "$name" "$name" "$d"
+  done
+}
+
+field() { # field ID N: column N of profile ID
+  list | awk -F '\t' -v id="$1" -v n="$2" '$1 == id { print $n; found = 1; exit } END { exit !found }'
+}
+
+get_default() {
+  [ -f "$DEFAULTS" ] || return 1
+  awk -F '\t' -v k="$1" '$1 == k { v = $2 } END { if (v == "") exit 1; print v }' "$DEFAULTS"
+}
+
+set_default() {
+  key=$1; id=$2
+  case "$key" in *"$TAB"*|*'
+'*) die "a key can't hold tabs or newlines" ;; esac
+  if [ -n "$id" ] && ! field "$id" 1 >/dev/null; then die "no profile called $id"; fi
+  mkdir -p "$CONF" || die "can't create $CONF"
+  tmp="$DEFAULTS.$$"
+  {
+    if [ -f "$DEFAULTS" ]; then awk -F '\t' -v k="$key" '$1 != k' "$DEFAULTS"; fi
+    if [ -n "$id" ]; then printf '%s\t%s\n' "$key" "$id"; fi
+  } > "$tmp" && mv "$tmp" "$DEFAULTS"
+}
+
+# The space this terminal belongs to: the Herdr app labels its terminals with
+# herdr.space; the herdr TUI sets HERDR_WORKSPACE_ID and names spaces by label.
+space_key() {
+  if [ -n "${HC_TERMINAL_ID:-}" ] && command -v hc >/dev/null 2>&1; then
+    s=$(hc get "$HC_TERMINAL_ID" --json 2>/dev/null | grep -o '"herdr\.space":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+    [ -n "$s" ] && { printf 'app:%s\n' "$s"; return 0; }
+  fi
+  if [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_WORKSPACE_ID:-}" ]; then
+    l=$("${HERDR_BIN_PATH:-herdr}" workspace get "$HERDR_WORKSPACE_ID" 2>/dev/null |
+      grep -o '"workspace":{[^}]*' | grep -o '"label":"[^"]*"' | head -n 1 | cut -d'"' -f4)
+    [ -n "$l" ] && { printf 'tui:%s\n' "$l"; return 0; }
+  fi
+  return 1
+}
+
+# Which profile to use: the space's default, else the global one, else the first.
+resolve() {
+  key=${1:-$(space_key || true)}
+  for k in "$key" global; do
+    [ -n "$k" ] || continue
+    id=$(get_default "$k") && field "$id" 1 >/dev/null && { printf '%s\n' "$id"; return; }
+  done
+  list | head -n 1 | cut -f1
+}
+
+run() {
+  bare=
+  [ "${1:-}" = --bare ] && { bare=1; shift; }
+  id=
+  case "${1:-}" in ''|--) ;; *) id=$1; shift ;; esac
+  [ "${1:-}" = -- ] && shift
+  [ -n "$id" ] || id=$(resolve)
+  line=$(list | awk -F '\t' -v id="$id" '$1 == id { print; exit }')
+  [ -n "$line" ] || die "no profile called $id (claude-profile list shows them)"
+  dir=$(printf '%s' "$line" | cut -f3)
+  args=$(printf '%s' "$line" | cut -f4)
+  if [ -n "$dir" ]; then
+    mkdir -p "$dir" || die "can't create $dir"
+    CLAUDE_CONFIG_DIR=$dir; export CLAUDE_CONFIG_DIR
+  else
+    unset CLAUDE_CONFIG_DIR
+  fi
+  HERDR_CLAUDE_PROFILE=$id; export HERDR_CLAUDE_PROFILE
+  claude=${CLAUDE_PROFILE_CLAUDE:-claude}
+  if [ -n "$args" ] && [ -z "$bare" ]; then
+    # Extra args are split on spaces on purpose; quoting is not supported.
+    # shellcheck disable=SC2086
+    exec "$claude" $args "$@"
+  fi
+  exec "$claude" "$@"
+}
+
+hook() {
+  self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
+  cat <<EOF
+# claude-profiles: inside Herdr, plain \`claude\` starts on the space's default profile.
+# An explicit CLAUDE_CONFIG_DIR (or a session claude-profile started) is left alone.
+function claude {
+  if [ -z "\${CLAUDE_CONFIG_DIR:-}" ] && [ -z "\${HERDR_CLAUDE_PROFILE:-}" ] \\
+     && { [ -n "\${HC_TERMINAL_ID:-}" ] || [ "\${HERDR_ENV:-}" = 1 ]; } && [ -x '$self' ]; then
+    '$self' run --bare -- "\$@"
+  else
+    command claude "\$@"
+  fi
+}
+EOF
+}
+
+cmd=${1:-help}
+[ $# -gt 0 ] && shift
+case "$cmd" in
+  list) list ;;
+  run) run "$@" ;;
+  current) resolve "${1:-}" ;;
+  space) space_key ;;
+  get) [ $# -ge 1 ] || die "usage: claude-profile get KEY"; get_default "$1" ;;
+  set) [ $# -ge 2 ] || die "usage: claude-profile set KEY ID"; set_default "$1" "$2" ;;
+  defaults) [ -f "$DEFAULTS" ] && cat "$DEFAULTS"; true ;;
+  hook) hook ;;
+  where) printf 'profiles\t%s\ndefaults\t%s\n' "$PROFILES" "$DEFAULTS" ;;
+  help|-h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) die "unknown command $cmd (claude-profile help)" ;;
+esac

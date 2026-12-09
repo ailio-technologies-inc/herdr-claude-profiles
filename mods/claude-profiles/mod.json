@@ -1,0 +1,31 @@
+{
+  "place": "none",
+  "title": "Claude profiles",
+  "overlay": {
+    "kind": "dialog",
+    "width": 560,
+    "height": 360
+  },
+  "palette": [
+    {
+      "title": "New Claude session\u2026",
+      "command": "mod.open",
+      "args": {
+        "name": "claude-profiles"
+      },
+      "words": "claude profile account agent new session"
+    },
+    {
+      "title": "Claude profiles: space defaults",
+      "command": "tab.new",
+      "args": {
+        "name": "Claude profiles",
+        "mod": "claude-profiles",
+        "props": {
+          "view": "spaces"
+        }
+      },
+      "words": "claude profile default space settings"
+    }
+  ]
+}

@@ -1,37 +1,48 @@
 # herdr-claude-profiles
 
-A [herdr](https://herdr.dev) plugin for people who run more than one Claude Code account, such as personal and work. You choose which profile a new Claude session uses, and each herdr space can have its own default.
+If you have more than one Claude Code account, say a personal one and one for work, this lets [Herdr](https://herdr.dev) start each session on the right one. Every Herdr space can have its own default, so a work project opens Claude on the work account without you thinking about it.
 
-A profile is a Claude Code config directory, the folder `CLAUDE_CONFIG_DIR` points at. Each one has its own login, settings, history and memory.
+A profile is a Claude Code config folder, the one `CLAUDE_CONFIG_DIR` points at. Each folder keeps its own login, settings, history and memory.
 
-## What it adds
+There are two parts. One is a mod for the Herdr desktop app. The other is a plugin for herdr in the terminal. Both use the same profiles and defaults, and both run on plain `sh`. Neither needs Node.
 
-| Action | What it does |
-| --- | --- |
-| **Claude: new session (pick profile)** | A popup lists your profiles with the space default selected. `enter` opens Claude in a new tab, `s` opens it in a split to the right, `d` makes the profile this space's default and `g` makes it the global default. |
-| **Claude: new session (space default)** | Opens Claude in a new tab with this space's default profile, without asking. |
-| **Claude: set this space's default profile** | Sets this space's default, or clears it so the global default applies. |
+## The Herdr app
 
-It also adds two things outside the actions:
+Install it with:
 
-- **Plain `claude` follows the space.** This needs the optional shell hook below. With it, typing `claude` in any pane of a space starts it on that space's default profile.
-- **Sidebar token.** A space with its own default shows it as `$claude_profile`, which you can add to your sidebar rows.
+```sh
+git clone https://github.com/ailio-technologies-inc/herdr-claude-profiles
+sh herdr-claude-profiles/install.sh
+```
 
-A tab the plugin opens keeps `CLAUDE_CONFIG_DIR` set, so if you restart `claude` in that tab it stays on the same profile.
+The script copies the mod to `~/.config/herdr-app/mods/claude-profiles` and opens it once. Opening it writes your profiles into `programs.json`, which changes the + menu in the tab bar in two ways:
 
-## Install
+- Each profile gets its own entry, such as "Claude Code · Work".
+- The existing "Claude Code" entry starts on the space's default profile.
+
+Herdr decides the order of that menu, so the profile entries sit with the other agents rather than at the top.
+
+The dialog opens from the command palette (⌘⇧P, then "New Claude session"), or from a key if you bind one in `keys.json`:
+
+```json
+"cmd-shift-n": "mod.open:claude-profiles"
+```
+
+It has two views, and Tab switches between them.
+
+The New session view lists your profiles. Enter opens Claude in a new tab, Shift+Enter opens it in a split, and 1 to 9 start a profile straight away. Click the star, or press D, to make a profile this space's default.
+
+The Space defaults view lists every space on this computer, with one row for everywhere else. Click a profile to make it that space's default. "Default" means the space uses the everywhere-else choice. With the keyboard, ↑ and ↓ pick a row and ← and → change it. The palette entry "Claude profiles: space defaults" opens this view in a tab.
+
+Spaces are matched by their id, so a default stays put when you rename a space. Defaults only apply to spaces on this computer.
+
+## herdr in the terminal
 
 ```sh
 herdr plugin install ailio-technologies-inc/herdr-claude-profiles
 ```
 
-To work on the plugin itself, link a clone instead: `herdr plugin link /path/to/herdr-claude-profiles`.
-
-You need `node` on your login shell's `PATH`. The plugin has no dependencies.
-
-### Keybindings
-
-herdr has no command palette, so bind the actions in `~/.config/herdr/config.toml`:
+This adds three actions. Bind them in `~/.config/herdr/config.toml`:
 
 ```toml
 [[keys.command]]
@@ -53,66 +64,53 @@ command = "ailio.claude-profiles.set-default"
 description = "set space Claude profile"
 ```
 
-Then reload with `prefix+shift+r`. You can also run an action directly: `herdr plugin action invoke new --plugin ailio.claude-profiles`.
+`new` opens a picker. Enter starts Claude in a new tab, `s` starts it in a split, `d` makes the highlighted profile this space's default and `g` makes it the default everywhere. `new-default` skips the picker and uses the space's default. `set-default` opens the picker just for choosing the default, and `c` clears it.
 
-### Shell hook (optional)
-
-When herdr starts, the plugin writes its hook to the plugin config folder. Source it from `~/.zshrc` or `~/.bashrc`:
-
-```sh
-[ -f "$HOME/.config/herdr/plugins/config/ailio.claude-profiles/claude-profiles.sh" ] && \
-  . "$HOME/.config/herdr/plugins/config/ailio.claude-profiles/claude-profiles.sh"
-```
-
-The hook only changes `claude` inside herdr, and only when nothing else has picked a profile. If `CLAUDE_CONFIG_DIR` is already set, the hook leaves it alone, and so do tabs the plugin opened. Your own aliases, such as `alias claude='claude --dangerously-skip-permissions'`, keep working.
-
-The server's environment counts too. If you started the herdr server from a shell that already had `CLAUDE_CONFIG_DIR` set, every pane inherits it and the hook leaves it in place.
+herdr in the terminal names spaces by label, so here a default follows the space's name. Renaming a space loses its default.
 
 ## Profiles
 
-When you don't configure any profiles, the plugin builds the list itself. It starts with `claude`, Claude's own `~/.claude`. Then it adds one profile for each `~/.claude-profiles/<name>/.claude` folder, labelled `claude - <name>`. To look in a different folder, set `CLAUDE_PROFILES_ROOT`.
+With no configuration, the list is Claude's own `~/.claude` plus one profile for each `~/.claude-profiles/<name>/.claude` folder. Set `CLAUDE_PROFILES_ROOT` to look somewhere else.
 
-To set your own labels and paths, write a `profiles.json` in the plugin config folder. `herdr plugin config-dir ailio.claude-profiles` prints where that folder is:
+To choose the names and folders yourself, write `~/.config/claude-profiles/profiles`. The dialog's "Edit profiles" button opens it, and creates it from the current list if it doesn't exist yet. Each line is one profile:
 
-```json
-[
-  { "id": "personal", "label": "claude", "configDir": null },
-  { "id": "work", "label": "claude - Work", "configDir": "~/.claude-profiles/work/.claude" },
-  { "id": "client", "label": "claude - Client", "configDir": "~/.claude-profiles/client/.claude" }
-]
+```
+# id | label | folder (empty: ~/.claude) | extra args
+personal | claude | | --dangerously-skip-permissions
+work | claude - Work | ~/.claude-profiles/work/.claude
+client | claude - Client | ~/.claude-profiles/client/.claude
 ```
 
-A profile with `"configDir": null` uses Claude's default `~/.claude`. If a profile's folder doesn't exist yet, the plugin creates it the first time you use the profile, and Claude walks you through logging in.
+The menu shows the part of the label after " - ", so `claude - Work` appears as "Claude Code · Work". A label without " - " uses the id instead. The extra args go to `claude` when the plugin, the mod or the menu starts it. Herdr's menu doesn't expand shell aliases, so flags you normally add with an alias belong here.
 
-To add a new profile, make its folder, for example `mkdir -p ~/.claude-profiles/client/.claude`. If you use `profiles.json`, add an entry there too. A shell shortcut also helps:
+To add a profile, create its folder (for example `mkdir -p ~/.claude-profiles/client/.claude`) and, if you keep a profiles file, add a line for it. Claude asks you to log in the first time it starts on a new folder.
+
+Defaults live in `~/.config/claude-profiles/defaults`. The mod and the plugin write it, so you don't need to edit it by hand.
+
+## Plain `claude` in a terminal
+
+Add this to `~/.zshrc` or `~/.bashrc` and typing `claude` in any Herdr terminal starts it on that space's profile:
 
 ```sh
-cc() { env CLAUDE_CONFIG_DIR="$HOME/.claude-profiles/client/.claude" claude "$@"; }
+[ -x "$HOME/.config/herdr-app/mods/claude-profiles/claude-profile" ] && \
+  eval "$("$HOME/.config/herdr-app/mods/claude-profiles/claude-profile" hook)"
 ```
 
-## Defaults
+It only acts inside Herdr, and only when nothing has chosen a profile yet. If `CLAUDE_CONFIG_DIR` is already set, the hook leaves it alone, so `CLAUDE_CONFIG_DIR=… claude` and your own shortcut functions still work. Aliases such as `alias claude='claude --dangerously-skip-permissions'` keep working too.
 
-Defaults are saved in `defaults.json` in the same folder:
+One catch: a terminal inherits its environment from whatever started Herdr. If Herdr was started from a shell that already had `CLAUDE_CONFIG_DIR` set, every terminal has it, and the hook treats that as your choice.
 
-```json
-{ "global": "personal", "spaces": { "acme-api": "work" } }
-```
+## `claude-profile`
 
-The profile for a space is chosen in this order:
-
-1. The space's own default.
-2. The global default.
-3. The first profile in the list.
-
-Spaces are matched by their label. A default therefore survives a herdr restart, but it doesn't follow a space you rename.
-
-## Command line
-
-`bin/claude-profiles.js` is what the actions and the hook run. You can also run it yourself:
+Everything above goes through one POSIX `sh` script, `mods/claude-profiles/claude-profile`. You can use it directly:
 
 ```
-node bin/claude-profiles.js list                 # id, label, config dir
-node bin/claude-profiles.js resolve [space id]   # the profile a space would use
+claude-profile list              id, label, folder and extra args
+claude-profile run [ID]          start claude on ID, or on this space's default
+claude-profile current           the profile this terminal's space would use
+claude-profile set KEY ID        save a default (KEY: global, app:<space id> or tui:<label>)
+claude-profile defaults          every saved default
+claude-profile hook              the shell code for plain `claude`
 ```
 
 ## License
