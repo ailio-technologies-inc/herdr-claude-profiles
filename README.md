@@ -32,13 +32,19 @@ The dialog opens from the command palette (⌘⇧P, then "New Claude session"), 
 "cmd-shift-n": "mod.open:claude-profiles"
 ```
 
-It has two views, and Tab switches between them.
+It has three views, and Tab switches between them.
 
 The New session view lists your profiles. Enter opens Claude in a new tab, Shift+Enter opens it in a split, and 1 to 9 start a profile straight away. Click the star, or press D, to make a profile this space's default.
 
 The Space defaults view lists every space on this computer, with one row for everywhere else. Click a profile to make it that space's default. "Default" means the space uses the everywhere-else choice. With the keyboard, ↑ and ↓ pick a row and ← and → change it. The palette entry "Claude profiles: space defaults" opens this view in a tab.
 
 <p align="center"><img src="screenshots/space-defaults.png" width="560" alt="The Space defaults view: a row per space, each with a chip per profile"></p>
+
+The Profiles view is where you add, rename and remove profiles. Each profile has a name, a folder and optional extra arguments for `claude`. Leave the folder empty on a new profile and it gets `~/.claude-profiles/<name>/.claude`. Press N to add one. "Open file" opens the profiles file in your editor if you'd rather type. The palette entry "Claude profiles: edit profiles" opens this view in a tab.
+
+<p align="center"><img src="screenshots/profiles.png" width="560" alt="The Profiles view, editing a profile's name, folder and extra args"></p>
+
+Herdr's own Settings window has a fixed list of sections, and a mod can't add one, so this view is where the mod's settings live.
 
 Spaces are matched by their id, so a default stays put when you rename a space. Defaults only apply to spaces on this computer.
 
@@ -80,7 +86,7 @@ herdr in the terminal names spaces by label, so here a default follows the space
 
 With no configuration, the list is Claude's own `~/.claude` plus one profile for each `~/.claude-profiles/<name>/.claude` folder. Set `CLAUDE_PROFILES_ROOT` to look somewhere else.
 
-To choose the names and folders yourself, write `~/.config/claude-profiles/profiles`. The dialog's "Edit profiles" button opens it, and creates it from the current list if it doesn't exist yet. Each line is one profile:
+Once you add or edit a profile in the dialog, the list lives in `~/.config/claude-profiles/profiles`, and you can edit that file by hand too. Each line is one profile:
 
 ```
 # id | label | folder (empty: ~/.claude) | extra args
@@ -91,7 +97,7 @@ client | claude - Client | ~/.claude-profiles/client/.claude
 
 The menu shows the part of the label after " - ", so `claude - Work` appears as "Claude Code · Work". A label without " - " uses the id instead. The extra args go to `claude` when the plugin, the mod or the menu starts it. Herdr's menu doesn't expand shell aliases, so flags you normally add with an alias belong here.
 
-To add a profile, create its folder (for example `mkdir -p ~/.claude-profiles/client/.claude`) and, if you keep a profiles file, add a line for it. Claude asks you to log in the first time it starts on a new folder.
+Without the dialog, add a profile with `claude-profile put client "claude - Client"`, which also creates its folder. Claude asks you to log in the first time it starts on a new folder.
 
 Defaults live in `~/.config/claude-profiles/defaults`. The mod and the plugin write it, so you don't need to edit it by hand.
 
@@ -118,8 +124,17 @@ claude-profile run [ID]          start claude on ID, or on this space's default
 claude-profile current           the profile this terminal's space would use
 claude-profile set KEY ID        save a default (KEY: global, app:<space id> or tui:<label>)
 claude-profile defaults          every saved default
+claude-profile put ID LABEL [DIR [ARGS]]
+                                 add or change a profile
+claude-profile remove ID         remove a profile and any defaults that use it
 claude-profile hook              the shell code for plain `claude`
 ```
+
+## Uninstalling
+
+Delete `~/.config/herdr-app/mods/claude-profiles`, then open `~/.config/herdr-app/programs.json` and remove the `claude-profile-*` entries and the `claude` entry's `run`. The mod sets that `run` to its own launcher, so if you had your own `claude.run` before installing, put it back here. Remove the hook line from your shell config, and `~/.config/claude-profiles` if you don't want your profiles and defaults kept.
+
+For the terminal plugin, run `herdr plugin uninstall ailio.claude-profiles` and drop its keys from `config.toml`.
 
 ## License
 

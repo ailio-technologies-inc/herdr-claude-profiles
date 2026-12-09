@@ -9,6 +9,9 @@
 #   claude-profile get KEY               the default saved for KEY (global, app:<id>, tui:<label>)
 #   claude-profile set KEY ID            save a default; ID "" clears it
 #   claude-profile defaults              every saved default, KEY<TAB>ID
+#   claude-profile put ID LABEL [DIR [ARGS]]  add or change a profile (DIR "": ~/.claude;
+#                                        left out: kept as it is)
+#   claude-profile remove ID             take a profile off the list (its folder stays)
 #   claude-profile hook                  shell code that makes plain `claude` follow the space
 #   claude-profile where                 the files it reads
 
@@ -36,26 +39,37 @@ expand() {
 # The profiles file has one profile a line: id | label | folder | extra args.
 # An empty folder means Claude's own default, ~/.claude. Without the file, the list is
 # ~/.claude plus every $ROOT/<name>/.claude.
-list() {
-  if [ -f "$PROFILES" ]; then
+from_file() {
     while IFS= read -r line || [ -n "$line" ]; do
+      line=$(trim "$line")
       case "$line" in ''|'#'*) continue ;; esac
       id=$(trim "$(printf '%s' "$line" | cut -d'|' -f1)")
       label=$(trim "$(printf '%s' "$line" | cut -d'|' -f2)")
       dir=$(trim "$(printf '%s|' "$line" | cut -d'|' -f3)")
       args=$(trim "$(printf '%s|' "$line" | cut -d'|' -f4-)")
       args=${args%|}
-      [ -n "$id" ] || continue
+      case "$id" in
+        ''|*[!A-Za-z0-9._-]*)
+          [ -n "${WARN:-}" ] && printf 'claude-profile: skipping "%s": an id may only use letters, digits, ".", "_" and "-"\n' "$id" >&2
+          continue ;;
+      esac
       [ -n "$label" ] || label=$id
       [ -n "$dir" ] && dir=$(expand "$dir")
       printf '%s\t%s\t%s\t%s\n' "$id" "$label" "$dir" "$args"
     done < "$PROFILES"
+}
+
+list() {
+  # A profiles file with no usable lines counts as no file.
+  if [ -f "$PROFILES" ] && out=$(from_file) && [ -n "$out" ]; then
+    printf '%s\n' "$out"
     return
   fi
   printf 'default\tclaude\t\t\n'
   for d in "$ROOT"/*/.claude; do
     [ -d "$d" ] || continue
     name=${d%/.claude}; name=${name##*/}
+    case "$name" in *[!A-Za-z0-9._-]*) continue ;; esac
     printf '%s\tclaude - %s\t%s\t\n' "$name" "$name" "$d"
   done
 }
@@ -80,6 +94,32 @@ set_default() {
     if [ -f "$DEFAULTS" ]; then awk -F '\t' -v k="$key" '$1 != k' "$DEFAULTS"; fi
     if [ -n "$id" ]; then printf '%s\t%s\n' "$key" "$id"; fi
   } > "$tmp" && mv "$tmp" "$DEFAULTS"
+}
+
+# Rewrite the profiles file with ID replaced (or added) or, with no LABEL, removed.
+# The first change writes out the discovered list, so editing starts from what you see.
+write_profile() {
+  id=$1; label=${2-}; dir=${3-}; args=${4-}
+  case "$id" in ''|*[!A-Za-z0-9._-]*) die "an id may only use letters, digits, \".\", \"_\" and \"-\"" ;; esac
+  for f in "$label" "$dir" "$args"; do
+    case "$f" in *'|'*|*"$TAB"*|*'
+'*) die "labels, folders and args can't hold | or tabs" ;; esac
+  done
+  case "$dir" in "$HOME"/*) dir="~${dir#"$HOME"}" ;; esac
+  mkdir -p "$CONF" || die "can't create $CONF"
+  tmp="$PROFILES.$$"
+  {
+    printf '# id | label | folder (empty: ~/.claude) | extra args\n'
+    # awk, because read would merge the empty folder column of a ~/.claude profile.
+    list | awk -F '\t' -v id="$id" -v label="$label" -v dir="$dir" -v args="$args" -v home="$HOME" '
+      $1 == id { if (label != "") printf "%s | %s | %s | %s\n", id, label, dir, args; next }
+      { d = $3; if (index(d, home "/") == 1) d = "~" substr(d, length(home) + 1)
+        printf "%s | %s | %s | %s\n", $1, $2, d, $4 }'
+    if [ -n "$label" ] && ! field "$id" 1 >/dev/null; then
+      printf '%s | %s | %s | %s\n' "$id" "$label" "$dir" "$args"
+    fi
+  } > "$tmp" && mv "$tmp" "$PROFILES"
+  if [ -n "$label" ] && [ -n "$dir" ]; then mkdir -p "$(expand "$dir")" || true; fi
 }
 
 # The space this terminal belongs to: the Herdr app labels its terminals with
@@ -111,7 +151,8 @@ run() {
   bare=
   [ "${1:-}" = --bare ] && { bare=1; shift; }
   id=
-  case "${1:-}" in ''|--) ;; *) id=$1; shift ;; esac
+  # A first argument that starts with "-" is for claude, not a profile id.
+  case "${1:-}" in ''|-*) ;; *) id=$1; shift ;; esac
   [ "${1:-}" = -- ] && shift
   [ -n "$id" ] || id=$(resolve)
   line=$(list | awk -F '\t' -v id="$id" '$1 == id { print; exit }')
@@ -153,15 +194,30 @@ EOF
 cmd=${1:-help}
 [ $# -gt 0 ] && shift
 case "$cmd" in
-  list) list ;;
+  list) WARN=1 list ;;
   run) run "$@" ;;
   current) resolve "${1:-}" ;;
   space) space_key ;;
   get) [ $# -ge 1 ] || die "usage: claude-profile get KEY"; get_default "$1" ;;
   set) [ $# -ge 2 ] || die "usage: claude-profile set KEY ID"; set_default "$1" "$2" ;;
   defaults) [ -f "$DEFAULTS" ] && cat "$DEFAULTS"; true ;;
+  put) [ $# -ge 2 ] || die "usage: claude-profile put ID LABEL [DIR [ARGS]]"
+    [ -n "$2" ] || die "a profile needs a label"
+    # A folder or args left out keep what the profile has now.
+    pdir=$(field "$1" 3 || true); pargs=$(field "$1" 4 || true)
+    if [ $# -ge 3 ]; then pdir=$3; fi
+    if [ $# -ge 4 ]; then pargs=$4; fi
+    write_profile "$1" "$2" "$pdir" "$pargs" ;;
+  remove) [ $# -ge 1 ] || die "usage: claude-profile remove ID"
+    field "$1" 1 >/dev/null || die "no profile called $1"
+    [ "$(list | wc -l)" -gt 1 ] || die "can't remove the last profile"
+    write_profile "$1" ""
+    # Spaces that defaulted to it go back to the global default.
+    if [ -f "$DEFAULTS" ]; then
+      awk -F '\t' -v id="$1" '$2 != id' "$DEFAULTS" > "$DEFAULTS.$$" && mv "$DEFAULTS.$$" "$DEFAULTS"
+    fi ;;
   hook) hook ;;
   where) printf 'profiles\t%s\ndefaults\t%s\n' "$PROFILES" "$DEFAULTS" ;;
-  help|-h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
+  help|-h|--help) awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0" ;;
   *) die "unknown command $cmd (claude-profile help)" ;;
 esac

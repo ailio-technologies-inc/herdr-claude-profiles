@@ -5,7 +5,7 @@
 // entry per profile and its Claude Code entry starts on the space's default.
 
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { spaces, run, exec, theme, props, closeOverlay, appHome, home, shared, readTextFile, writeTextFile, checking } from "herdr";
 
 const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
@@ -21,6 +21,8 @@ const shortName = (label) => (label.includes(" - ") ? label.slice(label.lastInde
 // How a profile reads in the + menu, next to Claude Code, Codex and the rest.
 const short = (p) => (p.label.includes(" - ") ? shortName(p.label) : p.id[0].toUpperCase() + p.id.slice(1));
 const menuName = (p) => `Claude Code · ${short(p)}`;
+const slug = (name) => name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "profile";
+const VIEWS = ["new", "spaces", "profiles"];
 
 function spaceDot(t, space) {
   const c = (shared("space.colors") ?? {})[space.id];
@@ -35,21 +37,27 @@ export default class ClaudeProfiles extends View {
     this.at = null;
     this.error = null;
     this.note = null;
-    // "new": start a session; "spaces": pick the default of every space.
-    this.view = props()?.view === "spaces" ? "spaces" : "new";
+    // "new": start a session; "spaces": each space's default; "profiles": edit the list.
+    this.view = VIEWS.includes(props()?.view) ? props().view : "new";
+    this.edit = null;
     this.srow = 0;
     this.handle = cx.focus_handle();
     this.handle.focus();
     cx.timer.after(400, () => this.handle.focus());
-    cx.spawn(async (cx) => {
-      await this.load();
-      cx.notify();
-      if (checking() || !this.profiles?.length) return;
-      try { await this.syncPrograms(); }
-      catch (e) { this.note = `Couldn't update programs.json: ${e?.message ?? e}`; }
-      cx.notify();
-    });
+    cx.spawn(async (cx) => this.reload(cx));
   }
+
+  // Read the profiles again and bring the + menu entries in line with them.
+  async reload(cx) {
+    await this.load();
+    cx.notify();
+    if (checking() || !this.profiles?.length) return;
+    try { await this.syncPrograms(); this.note = null; }
+    catch (e) { this.note = `Couldn't update programs.json: ${e?.message ?? e}`; }
+    cx.notify();
+  }
+
+  async close() { this.stopEdit(); }
 
   space() { return spaces().find((s) => s.active) ?? null; }
   key(space) { return space ? `app:${space.id}` : null; }
@@ -115,7 +123,7 @@ export default class ClaudeProfiles extends View {
     this.dismiss();
     const argv = [cli(), "run", p.id];
     if (where === "split") run("pane.split", { direction: "right", argv });
-    else run("tab.new", { name: shortName(p.label), space: space?.id, argv });
+    else run("tab.new", { name: short(p), space: space?.id, argv });
   }
 
   // Close when shown as a dialog; a tab (the palette's "space defaults") stays.
@@ -136,11 +144,95 @@ export default class ClaudeProfiles extends View {
     run("tab.new", { name: "Claude profiles", argv: ["sh", "-c", script, cli()] });
   }
 
+  // The Profiles view edits one profile at a time, in place; id null means a new one.
+  startEdit(p, cx) {
+    this.stopEdit();
+    const field = (value, placeholder) => {
+      const input = InputState.new({ value, placeholder });
+      input.on("submit", (_e, cx) => this.saveEdit(cx));
+      return input;
+    };
+    const e = {
+      id: p?.id ?? null, original: p,
+      name: field(p ? short(p) : "", "Work, Client, Personal…"),
+      dir: field(p ? (p.dir ? tilde(p.dir) : "") : "", p ? "~/.claude" : "~/.claude-profiles/<name>/.claude"),
+      args: field(p?.args ?? "", "e.g. --model opus"),
+      error: null,
+    };
+    this.edit = e;
+    e.name.focus();
+    cx.timer.after(300, () => { if (this.edit === e) e.name.focus(); });
+    cx.notify();
+  }
+
+  stopEdit() {
+    if (!this.edit) return;
+    for (const i of [this.edit.name, this.edit.dir, this.edit.args]) i.release();
+    this.edit = null;
+  }
+
+  cancelEdit(cx) {
+    this.stopEdit();
+    this.handle.focus();
+    cx.notify();
+  }
+
+  saveEdit(cx) {
+    const e = this.edit;
+    if (!e || e.saving) return;
+    const name = (e.name.value() ?? "").trim();
+    if (!name) { e.error = "Give the profile a name."; cx.notify(); return; }
+    const taken = new Set(this.profiles.map((p) => p.id));
+    let id = e.id;
+    if (!id) {
+      const base = slug(name);
+      id = base;
+      for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+    }
+    // A bare label such as "claude" stays bare while its name is unchanged.
+    const o = e.original;
+    const label = o && !o.label.includes(" - ") && name === short(o) ? o.label : `claude - ${name}`;
+    let dir = (e.dir.value() ?? "").trim();
+    if (!dir && !o) dir = `~/.claude-profiles/${id}/.claude`;
+    const args = (e.args.value() ?? "").trim();
+    e.saving = true;
+    e.error = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let r = null;
+      try { r = await exec(cli(), ["put", id, label, dir, args]); } catch (err) { r = { code: 1, stderr: String(err) }; }
+      e.saving = false;
+      if (r.code !== 0) { e.error = r.stderr.trim().replace(/^claude-profile: /, "") || "Couldn't save."; cx.notify(); return; }
+      this.stopEdit();
+      this.handle.focus();
+      await this.reload(cx);
+    });
+  }
+
+  removeProfile(p, cx) {
+    cx.spawn(async (cx) => {
+      const r = await exec(cli(), ["remove", p.id]);
+      if (r.code !== 0) this.error = r.stderr.trim().replace(/^claude-profile: /, "");
+      await this.reload(cx);
+    });
+  }
+
   onKey(e, cx) {
     const list = this.profiles ?? [];
+    // Typing in a profile's fields stays in the fields.
+    if (this.edit) { if (e.key === "escape") this.cancelEdit(cx); return; }
     if (!list.length || e.modifiers.control || e.modifiers.platform) return;
-    if (e.key === "tab") { this.view = this.view === "new" ? "spaces" : "new"; cx.notify(); return; }
+    if (e.key === "tab") {
+      const step = e.modifiers.shift ? VIEWS.length - 1 : 1;
+      this.view = VIEWS[(VIEWS.indexOf(this.view) + step) % VIEWS.length];
+      cx.notify();
+      return;
+    }
     if (this.view === "spaces") return this.onSpacesKey(e, cx, list);
+    if (this.view === "profiles") {
+      if (e.key === "n" || e.key === "a") this.startEdit(null, cx);
+      return;
+    }
     const space = this.space();
     const sel = list[this.at];
     const k = e.key;
@@ -201,6 +293,56 @@ export default class ClaudeProfiles extends View {
     }));
   }
 
+  button(t, id, text, onClick, strong = false) {
+    return div().id(id).px(9).h(24).flex_none().rounded(6).flex().items_center().text_size(11.5)
+      .bg(strong ? t.accent : t.raised).text_color(strong ? t.accent_foreground : t.muted)
+      .hover((s) => (strong ? s : s.bg(t.hover).text_color(t.foreground)))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(text);
+  }
+
+  editor(t) {
+    const e = this.edit;
+    const field = (label, input) => h_flex().gap(10).items_center()
+      .child(div().w(64).flex_none().text_size(11.5).text_color(t.dim).child(label))
+      .child(Input.new(input).h(28).flex_1().min_w(0).px(8).rounded(6).border(1).border_color(t.input)
+        .bg(t.background).text_size(12.5).text_color(t.foreground));
+    return v_flex().mx(5).p(10).gap(7).rounded(8).bg(t.raised).flex_none()
+      .child(div().text_size(12).font_semibold().text_color(t.foreground).child(e.id ? `Edit ${short(e.original)}` : "New profile"))
+      .child(field("Name", e.name))
+      .child(field("Folder", e.dir))
+      .child(field("Extra args", e.args))
+      .child(h_flex().gap(8).items_center().pt(2)
+        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(e.error ? t.blocked : t.dim)
+          .child(e.error ?? (e.id ? "The folder keeps its login, settings and history." : "A new folder means a new login.")))
+        .child(this.button(t, "edit-cancel", "Cancel", (cx) => this.cancelEdit(cx)))
+        .child(this.button(t, "edit-save", e.saving ? "Saving…" : "Save", (cx) => this.saveEdit(cx), true)));
+  }
+
+  profilesView(t, list) {
+    const rows = list.map((p, i) => {
+      if (this.edit?.id === p.id) return this.editor(t);
+      return h_flex().id(`e-${p.id}`).min_h(48).px(10).py(5).gap(12).rounded(7).items_center().flex_none()
+        .hover((s) => s.bg(t.hover))
+        .child(image(`mods/claude-profiles/icons/p${i % PALETTE.length}.svg`).size(22).flex_none())
+        .child(v_flex().flex_1().min_w(0).gap(2)
+          .child(div().truncate().text_size(13).text_color(t.foreground).child(short(p)))
+          .child(div().truncate().text_size(11).text_color(t.dim)
+            .child(p.args ? `${tilde(p.dir)}  ·  ${p.args}` : tilde(p.dir))))
+        .child(this.button(t, `edit-${p.id}`, "Edit", (cx) => this.startEdit(p, cx)))
+        .when(list.length > 1, (el) => el.child(this.button(t, `rm-${p.id}`, "Remove", (cx) => this.removeProfile(p, cx))));
+    });
+    const adding = this.edit && this.edit.id === null;
+    return v_flex().px(5).gap(2)
+      .children(rows)
+      .child(adding ? div().pt(4).child(this.editor(t))
+        : h_flex().id("add").mx(5).mt(4).h(36).px(10).gap(8).rounded(7).items_center().flex_none()
+          .border(1).border_color(t.border).text_color(t.muted).text_size(12.5)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => this.startEdit(null, cx))
+          .child(div().child("+")).child(div().child("Add profile")));
+  }
+
   pill(t, text, color) {
     return div().px(7).h(18).flex_none().rounded(9).items_center().flex().text_size(10.5)
       .border(1).border_color(color).text_color(color).child(text);
@@ -240,7 +382,7 @@ export default class ClaudeProfiles extends View {
     return div().id(`view-${view}`).px(8).h(24).rounded(6).flex().items_center()
       .text_size(13).text_color(on ? t.foreground : t.dim).when(on, (el) => el.bg(t.raised).font_semibold())
       .when(!on, (el) => el.hover((s) => s.text_color(t.foreground)))
-      .on_click((_e, cx) => { this.view = view; cx.notify(); }).child(text);
+      .on_click((_e, cx) => { if (this.view !== view) this.stopEdit(); this.view = view; cx.notify(); }).child(text);
   }
 
   render() {
@@ -255,7 +397,8 @@ export default class ClaudeProfiles extends View {
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(h_flex().gap(4).items_center()
           .child(this.tabButton(t, "new", "New session"))
-          .child(this.tabButton(t, "spaces", "Space defaults")))
+          .child(this.tabButton(t, "spaces", "Space defaults"))
+          .child(this.tabButton(t, "profiles", "Profiles")))
         .child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.dim)
           .when(Boolean(space), (el) => el
             .child(div().w(7).h(7).rounded(4).flex_none().bg(spaceDot(t, space)))
@@ -269,6 +412,7 @@ export default class ClaudeProfiles extends View {
           .child(div().text_color(t.blocked).child("No profiles found"))
           .child(div().child(this.error ?? "Make a folder such as ~/.claude-profiles/work/.claude, or edit the profiles file."))
         : this.view === "spaces" ? this.spacesView(t, list)
+          : this.view === "profiles" ? this.profilesView(t, list)
           : v_flex().px(5).gap(2).children(list.map((p, i) => this.row(t, p, i, space)));
 
     const hint = (k, what) => h_flex().gap(4).items_center()
@@ -288,11 +432,12 @@ export default class ClaudeProfiles extends View {
         .when(this.view === "spaces", (el) => el
           .child(hint("↑↓", "space"))
           .child(hint("←→", "profile")))
-        .child(hint("⇥", this.view === "new" ? "defaults" : "new session"))
+        .when(this.view === "profiles", (el) => el.child(hint("N", "new profile")))
+        .child(hint("⇥", "next view"))
         .child(div().flex_1())
-        .child(div().id("edit").px(7).h(22).rounded(5).flex().items_center().text_color(t.muted)
-          .hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .on_click(() => this.editProfiles()).child("Edit profiles")));
+        .when(this.view === "profiles", (el) => el.child(div().id("edit").px(7).h(22).rounded(5).flex().items_center()
+          .text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click(() => this.editProfiles()).child("Open file"))));
 
     return v_flex().id("claude-profiles").size_full().bg(t.popover).text_size(12.8)
       .track_focus(this.handle).on_key_down((e, cx) => this.onKey(e, cx))

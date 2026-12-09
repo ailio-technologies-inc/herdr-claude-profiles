@@ -4,11 +4,11 @@
   "overlay": {
     "kind": "dialog",
     "width": 560,
-    "height": 360
+    "height": 430
   },
   "palette": [
     {
-      "title": "New Claude session\u2026",
+      "title": "New Claude session…",
       "command": "mod.open",
       "args": {
         "name": "claude-profiles"
@@ -26,6 +26,18 @@
         }
       },
       "words": "claude profile default space settings"
+    },
+    {
+      "title": "Claude profiles: edit profiles",
+      "command": "tab.new",
+      "args": {
+        "name": "Claude profiles",
+        "mod": "claude-profiles",
+        "props": {
+          "view": "profiles"
+        }
+      },
+      "words": "claude profile account add remove rename settings folder"
     }
   ]
 }
