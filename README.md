@@ -4,6 +4,8 @@ If you have more than one Claude Code account, say a personal one and one for wo
 
 A profile is a Claude Code config folder, the one `CLAUDE_CONFIG_DIR` points at. Each folder keeps its own login, settings, history and memory.
 
+<p align="center"><img src="screenshots/new-session.png" width="560" alt="The New session dialog: three profiles, with Work starred as this space's default"></p>
+
 There are two parts. One is a mod for the Herdr desktop app. The other is a plugin for herdr in the terminal. Both use the same profiles and defaults, and both run on plain `sh`. Neither needs Node.
 
 ## The Herdr app
@@ -20,6 +22,8 @@ The script copies the mod to `~/.config/herdr-app/mods/claude-profiles` and open
 - Each profile gets its own entry, such as "Claude Code · Work".
 - The existing "Claude Code" entry starts on the space's default profile.
 
+<p align="center"><img src="screenshots/plus-menu.png" width="300" alt="Herdr's + menu with Claude Code · Client, Personal and Work entries"></p>
+
 Herdr decides the order of that menu, so the profile entries sit with the other agents rather than at the top.
 
 The dialog opens from the command palette (⌘⇧P, then "New Claude session"), or from a key if you bind one in `keys.json`:
@@ -33,6 +37,8 @@ It has two views, and Tab switches between them.
 The New session view lists your profiles. Enter opens Claude in a new tab, Shift+Enter opens it in a split, and 1 to 9 start a profile straight away. Click the star, or press D, to make a profile this space's default.
 
 The Space defaults view lists every space on this computer, with one row for everywhere else. Click a profile to make it that space's default. "Default" means the space uses the everywhere-else choice. With the keyboard, ↑ and ↓ pick a row and ← and → change it. The palette entry "Claude profiles: space defaults" opens this view in a tab.
+
+<p align="center"><img src="screenshots/space-defaults.png" width="560" alt="The Space defaults view: a row per space, each with a chip per profile"></p>
 
 Spaces are matched by their id, so a default stays put when you rename a space. Defaults only apply to spaces on this computer.
 
@@ -63,6 +69,8 @@ type = "plugin_action"
 command = "ailio.claude-profiles.set-default"
 description = "set space Claude profile"
 ```
+
+<p align="center"><img src="screenshots/terminal-picker.png" width="500" alt="The terminal picker listing three profiles, Work marked as this space's default"></p>
 
 `new` opens a picker. Enter starts Claude in a new tab, `s` starts it in a split, `d` makes the highlighted profile this space's default and `g` makes it the default everywhere. `new-default` skips the picker and uses the space's default. `set-default` opens the picker just for choosing the default, and `c` clears it.
 
