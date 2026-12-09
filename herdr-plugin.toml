@@ -1,0 +1,42 @@
+id = "ailio.claude-profiles"
+name = "Claude profiles"
+version = "0.1.0"
+min_herdr_version = "0.9.0"
+description = "Pick which Claude Code profile (CLAUDE_CONFIG_DIR) new sessions use, with a default per space"
+platforms = ["linux", "macos"]
+
+# Commands run through a login shell so node (installed with mise) is on PATH.
+
+[[panes]]
+id = "picker"
+title = "Claude profile"
+placement = "popup"
+width = 64
+height = 18
+command = ["sh", "-lc", "exec node picker.js"]
+
+[[actions]]
+id = "new"
+title = "Claude: new session (pick profile)"
+contexts = ["workspace"]
+command = ["sh", "-lc", "exec node bin/claude-profiles.js open-picker new"]
+
+[[actions]]
+id = "new-default"
+title = "Claude: new session (space default)"
+contexts = ["workspace"]
+command = ["sh", "-lc", "exec node bin/claude-profiles.js new-default"]
+
+[[actions]]
+id = "set-default"
+title = "Claude: set this space's default profile"
+contexts = ["workspace"]
+command = ["sh", "-lc", "exec node bin/claude-profiles.js open-picker default"]
+
+# Install the shell hook and show each space's profile in the sidebar ($claude_profile).
+[[startup]]
+command = ["sh", "-lc", "exec node bin/claude-profiles.js startup"]
+
+[[events]]
+on = "workspace.created"
+command = ["sh", "-lc", "exec node bin/claude-profiles.js sync-tokens"]
